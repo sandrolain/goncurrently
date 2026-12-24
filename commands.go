@@ -1,26 +1,47 @@
 package main
 
 import (
-	"bufio"
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"syscall"
+	"sync"
 	"time"
 
 	"github.com/fatih/color"
 )
 
-func streamOutput(writeLine func(string), r io.Reader) {
-	if writeLine == nil {
-		_, _ = io.Copy(io.Discard, r) //nolint:errcheck
-		return
+// lineWriter assembles complete lines across writes and serializes both streams.
+type lineWriter struct {
+	mu      *sync.Mutex
+	pending []byte
+	emit    func(string)
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := len(p)
+	for {
+		i := bytes.IndexByte(p, '\n')
+		if i < 0 {
+			w.pending = append(w.pending, p...)
+			return n, nil
+		}
+		w.pending = append(w.pending, p[:i]...)
+		w.emit(string(bytes.TrimSuffix(w.pending, []byte{'\r'})))
+		w.pending = w.pending[:0]
+		p = p[i+1:]
 	}
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		writeLine(scanner.Text())
+}
+
+func (w *lineWriter) flush() {
+	if len(w.pending) > 0 {
+		w.emit(string(bytes.TrimSuffix(w.pending, []byte{'\r'})))
+		w.pending = nil
 	}
 }
 
@@ -39,88 +60,116 @@ func terminateProcess(cmd *exec.Cmd, killTimeout time.Duration, done <-chan erro
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
-	_ = cmd.Process.Signal(syscall.SIGTERM) //nolint:errcheck
-	if killTimeout <= 0 {
-		_ = cmd.Process.Kill() //nolint:errcheck
-		return
-	}
 	timer := time.NewTimer(killTimeout)
 	defer timer.Stop()
-	for {
-		select {
-		case <-done:
-			return
-		case <-immediate:
-			_ = cmd.Process.Kill() //nolint:errcheck
-			return
-		case <-timer.C:
-			_ = cmd.Process.Kill() //nolint:errcheck
-			return
-		}
+	_ = signalProcess(cmd.Process, false) //nolint:errcheck
+	if killTimeout <= 0 || !waitForGroup(cmd.Process, timer.C, immediate) {
+		_ = signalProcess(cmd.Process, true) //nolint:errcheck
 	}
+	<-done //nolint:errcheck // Only reaping matters after a stop.
 }
 
-func startProcess(c CommandConfig) (cmd *exec.Cmd, ctx context.Context, cancel context.CancelFunc, stdout, stderr io.ReadCloser, err error) {
-	if dur := mustParseDurationField("duration", c.Duration, c.Name); dur > 0 {
+func waitForGroup(process *os.Process, deadline <-chan time.Time, immediate <-chan struct{}) bool {
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for processGroupAlive(process) {
+		select {
+		case <-poll.C:
+		case <-immediate:
+			return false
+		case <-deadline:
+			return false
+		}
+	}
+	return true
+}
+
+func startProcess(c CommandConfig, stdout, stderr io.Writer) (*exec.Cmd, context.Context, context.CancelFunc, error) {
+	var ctx context.Context
+	var cancel context.CancelFunc
+	var cmd *exec.Cmd
+	dur, _ := time.ParseDuration(c.Duration) //nolint:errcheck // Validated before execution.
+	if dur > 0 {
 		ctx, cancel = context.WithTimeout(context.Background(), dur)
-		cmd = exec.CommandContext(ctx, c.Cmd, c.Args...) // #nosec G204 -- test tool with controlled config
+		cmd = exec.CommandContext(ctx, c.Cmd, c.Args...) // #nosec G204 -- controlled config
+		cmd.Cancel = func() error { return signalProcess(cmd.Process, true) }
 	} else {
-		cmd = exec.Command(c.Cmd, c.Args...) // #nosec G204 -- test tool with controlled config
+		cmd = exec.Command(c.Cmd, c.Args...) // #nosec G204 -- controlled config
 	}
+	configureProcess(cmd)
+	cmd.WaitDelay = 2 * time.Second
 	if c.Env != nil {
-		env := os.Environ()
+		cmd.Env = os.Environ()
 		for k, v := range c.Env {
-			env = append(env, fmt.Sprintf("%s=%s", k, v))
-		}
-		cmd.Env = env
-	}
-	if c.Silent {
-		cmd.Stdout = io.Discard
-		cmd.Stderr = io.Discard
-	} else {
-		if stdout, err = cmd.StdoutPipe(); err != nil {
-			return nil, ctx, cancel, nil, nil, err
-		}
-		if stderr, err = cmd.StderrPipe(); err != nil {
-			return nil, ctx, cancel, nil, nil, err
+			cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
 		}
 	}
-	if err = cmd.Start(); err != nil {
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if err := cmd.Start(); err != nil {
 		if cancel != nil {
 			cancel()
 		}
-		return nil, ctx, nil, nil, nil, err
+		return nil, ctx, nil, err
 	}
-	return cmd, ctx, cancel, stdout, stderr, nil
+	return cmd, ctx, cancel, nil
 }
 
 func executeOnce(c CommandConfig, identifier string, stdoutWriter, stderrWriter func(string), signals stopSignals, killTimeout time.Duration) (bool, bool, error) {
-	cmd, ctx, cancel, stdout, stderr, err := startProcess(c)
+	if waitDelay(0, signals.stop) {
+		return false, true, nil
+	}
+	var mu sync.Mutex
+	stdout := &lineWriter{mu: &mu, emit: stdoutWriter}
+	stderr := &lineWriter{mu: &mu, emit: stderrWriter}
+	cmd, ctx, cancel, err := startProcess(c, commandOutput(c.Silent, stdout), commandOutput(c.Silent, stderr))
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true, false, err
+	}
 	if err != nil {
 		logCommandLine(stdoutWriter, stderrWriter, identifier, fmt.Sprintf("failed to start: %v", err))
 		return false, false, err
 	}
-	if !c.Silent {
-		go streamOutput(stdoutWriter, stdout)
-		go streamOutput(stderrWriter, stderr)
+	var deadline <-chan struct{}
+	if cancel != nil {
+		defer cancel()
+		deadline = ctx.Done()
 	}
+	defer stdout.flush()
+	defer stderr.flush()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	defer func() {
-		if cancel != nil {
-			cancel()
-		}
-	}()
 
 	select {
 	case err := <-done:
-		timedOut := ctx != nil && ctx.Err() == context.DeadlineExceeded
-		return timedOut, false, err
+		return processOutcome(ctx, err)
+	case <-deadline:
+		select {
+		case err := <-done:
+			return processOutcome(ctx, err)
+		default:
+			_ = signalProcess(cmd.Process, true) //nolint:errcheck
+			<-done                               //nolint:errcheck // Only reaping matters after a timeout.
+			return true, false, ctx.Err()
+		}
 	case <-signals.stop:
-		logCommandLine(stdoutWriter, stderrWriter, identifier, "interrupted")
 		terminateProcess(cmd, killTimeout, done, signals.immediate)
+		logCommandLine(stdoutWriter, stderrWriter, identifier, "interrupted")
 		return false, true, nil
 	}
+}
+
+func processOutcome(ctx context.Context, err error) (bool, bool, error) {
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return false, false, nil
+	}
+	return err != nil && ctx != nil && ctx.Err() == context.DeadlineExceeded, false, err
+}
+
+func commandOutput(silent bool, writer *lineWriter) io.Writer {
+	if silent || writer.emit == nil {
+		return io.Discard
+	}
+	return writer
 }
 
 func logCommandOutcome(name string, err error, timedOut bool) {
@@ -152,21 +201,17 @@ func logRestartSchedule(name string, attempt int, restartTries int, triesLeft in
 	baseLog("[%s] scheduling restart (attempt %d)", name, attempt)
 }
 
-func runManagedCommand(c CommandConfig, col *color.Color, sink outputRouter, signals stopSignals, killTimeout time.Duration, killOthers bool, requestStop func()) {
+func runManagedCommand(c CommandConfig, col *color.Color, sink outputRouter, signals stopSignals, killTimeout time.Duration, killOthers bool, requestStop func()) bool {
 	identifier := fmt.Sprintf("[%s] ", c.Name)
 	stdoutPrefix := identifier
 	stderrPrefix := fmt.Sprintf("[%s stderr] ", c.Name)
-	if _, isTUI := sink.(*tuiRouter); isTUI {
-		stdoutPrefix = ""
-		stderrPrefix = "[stderr] "
-	}
 	stdoutWriter := sink.LineWriter(c.Name, col, stdoutPrefix)
 	stderrWriter := sink.LineWriter(c.Name, col, stderrPrefix)
 	alert := color.New(color.FgRed, color.Bold)
 	triesLeft := c.RestartTries
 	if waitStartDelay(c, signals.stop) {
 		baseLog("[%s] start aborted before launch", c.Name)
-		return
+		return false
 	}
 	baseLog("[%s] starting", c.Name)
 	attempt := 1
@@ -174,53 +219,49 @@ func runManagedCommand(c CommandConfig, col *color.Color, sink outputRouter, sig
 		timedOut, interrupted, err := executeOnce(c, identifier, stdoutWriter, stderrWriter, signals, killTimeout)
 		if interrupted {
 			baseLog("[%s] interrupted", c.Name)
-			return
+			return false
 		}
 		logCommandOutcome(c.Name, err, timedOut)
 		if !shouldRestart(err, timedOut, &triesLeft, c.RestartTries) {
 			handleNoRestart(c.Name, killOthers, alert, requestStop)
-			return
+			return err != nil && !timedOut
 		}
 		attempt++
 		logRestartSchedule(c.Name, attempt, c.RestartTries, triesLeft)
 		if waitRestartDelay(c, signals.stop) {
 			baseLog("[%s] restart aborted due to stop signal", c.Name)
-			return
+			return false
 		}
 		baseLog("[%s] restarting now", c.Name)
 	}
 }
 
 func waitStartDelay(c CommandConfig, stop <-chan struct{}) bool {
-	if d := mustParseDurationField("startAfter", c.StartAfter, c.Name); d > 0 {
-		if stop == nil {
-			time.Sleep(d)
-			return false
-		}
-		select {
-		case <-stop:
-			return true
-		case <-time.After(d):
-			return false
-		}
-	}
-	return false
+	d, _ := time.ParseDuration(c.StartAfter) //nolint:errcheck // Validated before execution.
+	return waitDelay(d, stop)
 }
 
 func waitRestartDelay(c CommandConfig, stop <-chan struct{}) bool {
-	if d := mustParseDurationField("restartAfter", c.RestartAfter, c.Name); d > 0 {
-		if stop == nil {
-			time.Sleep(d)
-			return false
-		}
+	d, _ := time.ParseDuration(c.RestartAfter) //nolint:errcheck // Validated before execution.
+	return waitDelay(d, stop)
+}
+
+func waitDelay(d time.Duration, stop <-chan struct{}) bool {
+	if d > 0 {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
 		select {
 		case <-stop:
 			return true
-		case <-time.After(d):
-			return false
+		case <-timer.C:
 		}
 	}
-	return false
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
+	}
 }
 
 func shouldRestart(err error, timedOut bool, triesLeft *int, restartTries int) bool {
@@ -235,18 +276,4 @@ func shouldRestart(err error, timedOut bool, triesLeft *int, restartTries int) b
 		return true
 	}
 	return false
-}
-
-func runSetupWithRetries(c CommandConfig, identifier string, stdoutWriter, stderrWriter func(string)) bool {
-	triesLeft := c.RestartTries
-	for {
-		timedOut, _, err := executeOnce(c, identifier, stdoutWriter, stderrWriter, stopSignals{}, 0)
-		if err == nil || timedOut {
-			return true
-		}
-		if !shouldRestart(err, timedOut, &triesLeft, c.RestartTries) {
-			return false
-		}
-		_ = waitRestartDelay(c, nil)
-	}
 }

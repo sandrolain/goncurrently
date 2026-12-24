@@ -72,9 +72,8 @@ func TestRunSetupSequence(t *testing.T) {
 			colors := defaultCommandColors()
 			router := &consoleRouter{}
 
-			// This will call os.Exit(1) on failure, so we can't easily test failure cases
-			if !tt.wantErr {
-				runSetupSequence(tt.commands, colors, router)
+			if failed := runSequence("setup", tt.commands, colors, router, stopSignals{}, 0); failed != tt.wantErr {
+				t.Errorf("setup failed = %t, want %t", failed, tt.wantErr)
 			}
 		})
 	}
@@ -156,8 +155,11 @@ func TestRunShutdownSequence(t *testing.T) {
 			colors := defaultCommandColors()
 			router := &consoleRouter{}
 
-			// runShutdownSequence should not panic or exit on failures
-			runShutdownSequence(tt.commands, colors, router)
+			failed := runSequence("shutdown", tt.commands, colors, router, stopSignals{}, 0)
+			wantFailed := tt.name == "failing command continues to next"
+			if failed != wantFailed || (wantFailed && !bytes.Contains(buf.Bytes(), []byte("[shutdown:success-cmd] completed"))) {
+				t.Errorf("unexpected shutdown result %t: %s", failed, &buf)
+			}
 		})
 	}
 }

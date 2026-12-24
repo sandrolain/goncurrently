@@ -234,7 +234,7 @@ func TestAssignNames(t *testing.T) {
 	}
 }
 
-func TestMustParseDurationField(t *testing.T) {
+func TestParseDurationField(t *testing.T) {
 	tests := []struct {
 		name        string
 		field       string
@@ -279,18 +279,23 @@ func TestMustParseDurationField(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := mustParseDurationField(tt.field, tt.value, tt.commandName)
+			got, err := parseDurationField(tt.field, tt.value, tt.commandName)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if got != tt.want {
-				t.Errorf("mustParseDurationField() = %v, want %v", got, tt.want)
+				t.Errorf("parseDurationField() = %v, want %v", got, tt.want)
 			}
 		})
 	}
 }
 
-func TestMustParseDurationFieldInvalid(t *testing.T) {
-	// This test is skipped because mustParseDurationField calls os.Exit(1)
-	// which cannot be easily tested in unit tests
-	t.Skip("Skipping test that calls os.Exit")
+func TestParseDurationFieldInvalid(t *testing.T) {
+	for _, value := range []string{"-1s", "invalid"} {
+		if _, err := parseDurationField("duration", value, "sample"); err == nil {
+			t.Errorf("accepted invalid duration %q", value)
+		}
+	}
 }
 
 func TestAssignNamesPreservesExisting(t *testing.T) {
@@ -338,13 +343,40 @@ commands:
 	if cfg.KillOthers != false {
 		t.Error("expected killOthers default to be false")
 	}
-	if cfg.KillTimeout != 0 {
-		t.Error("expected killTimeout default to be 0")
+	if cfg.KillTimeout != 5000 {
+		t.Error("expected killTimeout default to be 5000")
 	}
 	if cfg.NoColors != false {
 		t.Error("expected noColors default to be false")
 	}
 	if cfg.EnableTUI != false {
 		t.Error("expected enableTUI default to be false")
+	}
+}
+
+func TestStrictConfigValidation(t *testing.T) {
+	for _, tc := range []struct {
+		yaml     string
+		rejected bool
+	}{
+		{"commands: [{cmd: echo}]\nkillTimeout: 0", false},
+		{"commands: [{cmd: echo}]\nkillTimeout: -1", true},
+		{"commands: [{cmd: echo}]\nunknown: true", true},
+		{"commands: [{cmd: echo, unknown: true}]", true},
+		{"commands: []", true},
+		{"commands: [{name: missing-cmd}]", true},
+		{"commands: [{cmd: echo}]\nsetupCommands: [{name: missing-cmd}]", true},
+		{"commands: [{cmd: echo}]\nshutdownCommands: [{name: missing-cmd}]", true},
+	} {
+		cfg, err := loadConfig(bytes.NewBufferString(tc.yaml))
+		if err == nil {
+			err = validateConfig(cfg)
+		}
+		if (err != nil) != tc.rejected {
+			t.Errorf("config %q produced %v", tc.yaml, err)
+		}
+		if !tc.rejected && cfg.KillTimeout != 0 {
+			t.Errorf("explicit zero became %d", cfg.KillTimeout)
+		}
 	}
 }
