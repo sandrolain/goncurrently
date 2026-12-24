@@ -53,13 +53,15 @@ func TestStreamOutput(t *testing.T) {
 			var writeLine func(string)
 			if tt.hasFunc {
 				writeLine = func(line string) {
-					mu.Lock()
 					lines = append(lines, line)
-					mu.Unlock()
 				}
 			}
 
-			streamOutput(writeLine, r)
+			writer := &lineWriter{mu: &mu, emit: writeLine}
+			if _, err := io.Copy(commandOutput(false, writer), r); err != nil {
+				t.Fatal(err)
+			}
+			writer.flush()
 
 			if tt.expected != nil {
 				if len(lines) != len(tt.expected) {
@@ -314,7 +316,8 @@ func TestStartProcess(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd, ctx, cancel, stdout, stderr, err := startProcess(tt.config)
+			output := commandOutput(tt.config.Silent, &lineWriter{mu: &sync.Mutex{}, emit: func(string) {}})
+			cmd, ctx, cancel, err := startProcess(tt.config, output, output)
 
 			if (err != nil) != tt.wantErr {
 				t.Errorf("startProcess() error = %v, wantErr %v", err, tt.wantErr)
@@ -322,29 +325,17 @@ func TestStartProcess(t *testing.T) {
 			}
 
 			if err == nil {
-				defer func() {
-					if cmd != nil && cmd.Process != nil {
-						_ = cmd.Process.Kill()
-					}
-					if cancel != nil {
-						cancel()
-					}
-				}()
-
-				if tt.checkStd {
-					if stdout == nil {
-						t.Error("expected stdout to be non-nil")
-					}
-					if stderr == nil {
-						t.Error("expected stderr to be non-nil")
-					}
-				} else if tt.config.Silent {
-					if stdout != nil {
-						t.Error("expected stdout to be nil for silent command")
-					}
-					if stderr != nil {
-						t.Error("expected stderr to be nil for silent command")
-					}
+				if cancel != nil {
+					defer cancel()
+				}
+				if err := cmd.Wait(); err != nil {
+					t.Fatal(err)
+				}
+				if tt.checkStd && (cmd.Stdout == io.Discard || cmd.Stderr == io.Discard) {
+					t.Error("expected stdout and stderr writers")
+				}
+				if tt.config.Silent && (cmd.Stdout != io.Discard || cmd.Stderr != io.Discard) {
+					t.Error("expected stdout and stderr to be discarded")
 				}
 
 				if tt.config.Duration != "" && ctx == nil {
@@ -423,10 +414,10 @@ func TestExecuteOnce(t *testing.T) {
 
 			go func() {
 				timedOut, interrupted, _ := executeOnce(tt.config, "[test] ", writeFunc, writeFunc, signals, 100*time.Millisecond)
-				done <- timedOut
 				if interrupted != tt.wantStopped {
 					t.Errorf("interrupted = %v, wantStopped %v", interrupted, tt.wantStopped)
 				}
+				done <- timedOut
 			}()
 
 			select {
@@ -528,6 +519,7 @@ func TestLogCommandLine(t *testing.T) {
 func TestTerminateProcess(t *testing.T) {
 	t.Run("immediate kill with zero timeout", func(t *testing.T) {
 		cmd := exec.Command("sleep", "10")
+		configureProcess(cmd)
 		err := cmd.Start()
 		if err != nil {
 			t.Fatalf("failed to start command: %v", err)
@@ -542,9 +534,8 @@ func TestTerminateProcess(t *testing.T) {
 
 		terminateProcess(cmd, 0, done, immediate)
 
-		// Ensure cleanup
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
+		if cmd.ProcessState == nil {
+			t.Fatal("terminateProcess returned before reaping the child")
 		}
 	})
 }
@@ -582,8 +573,8 @@ func TestRunSetupWithRetries(t *testing.T) {
 				output.WriteString(line + "\n")
 			}
 
-			result := runSetupWithRetries(tt.config, "[test] ", writeFunc, writeFunc)
-			if result != tt.shouldPass {
+			result, interrupted := runSetupWithRetries(tt.config, "[test] ", writeFunc, writeFunc, stopSignals{}, 0)
+			if result != tt.shouldPass || interrupted {
 				t.Errorf("runSetupWithRetries() = %v, want %v", result, tt.shouldPass)
 			}
 		})

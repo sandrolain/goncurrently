@@ -2,48 +2,59 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/fatih/color"
 )
 
-func runSetupSequence(cmds []CommandConfig, colors []*color.Color, sink outputRouter) {
+func runSequence(phase string, cmds []CommandConfig, colors []*color.Color, sink outputRouter, signals stopSignals, killTimeout time.Duration) bool {
+	failed := false
 	for i, c := range cmds {
+		if waitStartDelay(c, signals.stop) {
+			break
+		}
+		label := fmt.Sprintf("%s:%s", phase, c.Name)
 		col := colors[i%len(colors)]
-		identifier := fmt.Sprintf("[setup:%s] ", c.Name)
-		stdoutWriter := sink.LineWriter(basePanelName, col, identifier)
-		stderrWriter := sink.LineWriter(basePanelName, col, fmt.Sprintf("[setup:%s stderr] ", c.Name))
-		if d := mustParseDurationField("startAfter", c.StartAfter, c.Name); d > 0 {
-			time.Sleep(d)
+		stdout := sink.LineWriter(basePanelName, col, fmt.Sprintf("[%s] ", label))
+		stderr := sink.LineWriter(basePanelName, col, fmt.Sprintf("[%s stderr] ", label))
+		baseLog("[%s] starting", label)
+		success, interrupted := runSetupWithRetries(c, "["+label+"] ", stdout, stderr, signals, killTimeout)
+		if interrupted {
+			break
 		}
-		baseLog("[setup:%s] starting", c.Name)
-		if !runSetupWithRetries(c, identifier, stdoutWriter, stderrWriter) {
-			color.New(color.FgRed, color.Bold).Fprintf(errorOutput, "Setup command '%s' failed after retries\n", c.Name) //nolint:errcheck
-			os.Exit(1)
-		}
-		baseLog("[setup:%s] completed", c.Name)
-	}
-}
-
-// runShutdownSequence executes shutdown commands sequentially.
-// Unlike setup commands, shutdown commands do not terminate the process on failure
-// but log errors and continue with the remaining commands.
-func runShutdownSequence(cmds []CommandConfig, colors []*color.Color, sink outputRouter) {
-	for i, c := range cmds {
-		col := colors[i%len(colors)]
-		identifier := fmt.Sprintf("[shutdown:%s] ", c.Name)
-		stdoutWriter := sink.LineWriter(basePanelName, col, identifier)
-		stderrWriter := sink.LineWriter(basePanelName, col, fmt.Sprintf("[shutdown:%s stderr] ", c.Name))
-		if d := mustParseDurationField("startAfter", c.StartAfter, c.Name); d > 0 {
-			time.Sleep(d)
-		}
-		baseLog("[shutdown:%s] starting", c.Name)
-		if !runSetupWithRetries(c, identifier, stdoutWriter, stderrWriter) {
-			color.New(color.FgYellow, color.Bold).Fprintf(errorOutput, "Shutdown command '%s' failed after retries\n", c.Name) //nolint:errcheck
-			// Continue with remaining shutdown commands instead of exiting
+		if !success {
+			baseLog("[%s] failed", label)
+			failed = true
+			if phase == "setup" {
+				break
+			}
 			continue
 		}
-		baseLog("[shutdown:%s] completed", c.Name)
+		baseLog("[%s] completed", label)
+	}
+	return failed
+}
+
+func runSetupWithRetries(c CommandConfig, identifier string, stdoutWriter, stderrWriter func(string), signals stopSignals, killTimeout time.Duration) (success, stopped bool) {
+	triesLeft := c.RestartTries
+	for {
+		timedOut, interrupted, err := executeOnce(c, identifier, stdoutWriter, stderrWriter, signals, killTimeout)
+		if interrupted {
+			return false, true
+		}
+		if timedOut {
+			logCommandLine(stdoutWriter, stderrWriter, identifier, "timed out")
+			return false, false
+		}
+		if err == nil {
+			return true, false
+		}
+		if !shouldRestart(err, false, &triesLeft, c.RestartTries) {
+			return false, false
+		}
+		baseLog("%sscheduling restart", identifier)
+		if waitRestartDelay(c, signals.stop) {
+			return false, true
+		}
 	}
 }

@@ -182,7 +182,7 @@ enableTUI: false      # Enable terminal UI mode
 | `setupCommands` | []CommandConfig | Commands to run sequentially before main commands | `[]` |
 | `shutdownCommands` | []CommandConfig | Commands to run sequentially after all main commands complete | `[]` |
 | `killOthers` | bool | Stop all commands if any one exits | `false` |
-| `killTimeout` | int | Timeout in milliseconds before force kill | `0` |
+| `killTimeout` | int | Milliseconds before force kill (use `0` for immediate kill) | `5000` |
 | `noColors` | bool | Disable colored output | `false` |
 | `enableTUI` | bool | Enable terminal UI mode | `false` |
 
@@ -300,12 +300,30 @@ In TUI mode, each command gets its own panel with colored borders and dedicated 
 
 ## Signal Handling
 
-goncurrently handles interrupt signals gracefully:
+During setup, SIGINT or SIGTERM interrupts the running command or delay, skips the
+remaining phases, and exits with status 130 or 143, respectively.
 
-- **First SIGINT/SIGTERM**: Initiates graceful shutdown, sends SIGTERM to all processes
-- **Second SIGINT/SIGTERM**: Forces immediate termination
+During the main phase, either signal asks main commands to stop and then runs
+shutdown commands. On Unix, goncurrently sends SIGTERM to each command's process
+group and sends SIGKILL to any remaining processes after `killTimeout` (5000 ms
+by default). A second signal forces termination and can interrupt shutdown.
+A first signal received during shutdown also stops that phase. In TUI mode,
+Ctrl-C quits the UI and waits for main commands to stop before running shutdown
+on the console. The TUI stays open when main commands finish on their own.
 
-You can configure the grace period with `killTimeout` (in milliseconds).
+## Exit Status
+
+- **0** when the run succeeds. Main commands stopped by a signal, `killOthers`,
+  or their own `duration` count as successful.
+- **1** for invalid configuration, a setup failure, a final main or shutdown
+  failure after retries, or a TUI error. Shutdown still runs after a main
+  failure. A setup or shutdown command that exceeds its `duration` fails
+  immediately without retrying.
+- **130 / 143** when SIGINT / SIGTERM interrupts setup.
+
+The YAML configuration rejects unknown fields, requires a non-empty `commands`
+list and requires `cmd` for each command in all three phases. All durations
+must be valid and non-negative before any command starts.
 
 ## Duration Format
 
@@ -360,12 +378,12 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## License
 
-[Your License Here]
+[MIT License](LICENSE)
 
 ## Related Projects
 
 - [concurrently](https://github.com/open-cli-tools/concurrently) - Node.js version
-- [hivemind](https://github.com/DarthSim/hivemind) - Ruby-based process manager
+- [hivemind](https://github.com/DarthSim/hivemind) - Process manager written in Go
 - [overmind](https://github.com/DarthSim/overmind) - Tmux-based process manager
 
 ## Author
