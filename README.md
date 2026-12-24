@@ -372,6 +372,10 @@ Commands can be configured to restart automatically:
 
 Successful completions and timeout exits don't trigger restarts. Only error exits trigger the restart logic.
 
+## Release Notes
+
+See the [changelog](CHANGELOG.md) for changes in each version.
+
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
