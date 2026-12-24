@@ -46,7 +46,7 @@ See the [`tapes/`](tapes/) directory for VHS tape files used to generate these d
 - ⏱️ **Timing Control**: Set delays before starting or restarting commands
 - 🔧 **Setup Commands**: Run initialization commands before starting main processes
 - 🛑 **Graceful Shutdown**: Handle SIGINT/SIGTERM signals with graceful termination
-- ⚙️ **Environment Variables**: Set custom environment variables per command
+- ⚙️ **Environment Variables**: Set custom environment variables per command or load them from `.env` files
 - 🔇 **Silent Mode**: Suppress output from specific commands
 - ⏰ **Command Timeouts**: Set maximum execution time for commands
 
@@ -171,6 +171,7 @@ enableTUI: false      # Enable terminal UI mode
 | `restartAfter` | string | Delay before restarting (e.g., "1s", "500ms") | `0` |
 | `startAfter` | string | Delay before initial start | `0` |
 | `env` | map[string]string | Environment variables | `{}` |
+| `envFile` | string | `.env` file with variables for this command | - |
 | `silent` | bool | Suppress command output | `false` |
 | `duration` | string | Maximum execution time | - |
 
@@ -185,6 +186,7 @@ enableTUI: false      # Enable terminal UI mode
 | `killTimeout` | int | Milliseconds before force kill (use `0` for immediate kill) | `5000` |
 | `noColors` | bool | Disable colored output | `false` |
 | `enableTUI` | bool | Enable terminal UI mode | `false` |
+| `envFile` | string | `.env` file with variables for all commands | - |
 
 ## Examples
 
@@ -351,6 +353,36 @@ commands:
       PORT: "3000"
       DEBUG: "*"
 ```
+
+### Loading `.env` files
+
+Set `envFile` at the top level to load variables for every command, including
+setup and shutdown commands, or on a single command:
+
+```yaml
+envFile: .env
+commands:
+  - cmd: node
+    args: ["server.js"]
+    envFile: .env.server
+    env:
+      PORT: "3000"
+```
+
+When a variable is defined more than once, the last of these wins:
+
+1. the environment goncurrently runs in
+2. the global `envFile`
+3. the command's `envFile`
+4. the command's `env`
+
+Relative paths start from the directory goncurrently runs in. Files are read
+once at startup, before setup commands, so a setup command cannot create them. A
+missing or invalid file stops goncurrently with exit status 1.
+
+Files use the usual `.env` syntax: `KEY=value` lines, `#` comments, an optional
+`export` prefix and quoted values. `$NAME` and `${NAME}` refer to variables
+defined earlier in the same file; use single quotes to keep a `$` as is.
 
 ## Exit Behavior
 

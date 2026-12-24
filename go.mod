@@ -6,6 +6,7 @@ require (
 	github.com/fatih/color v1.19.0
 	github.com/gdamore/tcell/v2 v2.13.10
 	github.com/go-playground/validator/v10 v10.30.6
+	github.com/joho/godotenv v1.5.1
 	github.com/rivo/tview v0.42.0
 	gopkg.in/yaml.v3 v3.0.1
 )

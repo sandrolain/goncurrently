@@ -26,4 +26,11 @@ commands:
       DB_PORT: "5432"
       DB_USER: "admin"
 
+  - name: env-printer-4
+    cmd: bash
+    args: ["-c", 'echo "App: $APP_NAME, Env: $APP_ENV, Port: $PORT"']
+    envFile: examples/example.env # Relative to the current directory
+    env:
+      PORT: "9191" # Overrides the value in the file
+
 noColors: false

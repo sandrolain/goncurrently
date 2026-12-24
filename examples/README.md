@@ -76,7 +76,7 @@ cat examples/timeouts.yaml | goncurrently
 
 ### 7. Environment Variables (`env-vars.yaml`)
 
-Example showing how to set environment variables per command.
+Example showing how to set environment variables per command and load them from a `.env` file. Run it from the repository root.
 
 ```bash
 cat examples/env-vars.yaml | goncurrently

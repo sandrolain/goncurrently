@@ -19,6 +19,7 @@ type CommandConfig struct {
 	RestartTries int               `yaml:"restartTries"`
 	RestartAfter string            `yaml:"restartAfter"`
 	Env          map[string]string `yaml:"env"`
+	EnvFile      string            `yaml:"envFile"`
 	StartAfter   string            `yaml:"startAfter"`
 	Silent       bool              `yaml:"silent"`
 	Duration     string            `yaml:"duration"`
@@ -33,6 +34,7 @@ type Config struct {
 	SetupCommands    []CommandConfig `yaml:"setupCommands" validate:"dive"`
 	ShutdownCommands []CommandConfig `yaml:"shutdownCommands" validate:"dive"`
 	EnableTUI        bool            `yaml:"enableTUI"`
+	EnvFile          string          `yaml:"envFile"`
 }
 
 // loadConfig fully reads configuration data from the provided reader.

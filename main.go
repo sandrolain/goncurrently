@@ -38,6 +38,7 @@ Configuration (via YAML on stdin):
   killTimeout        Milliseconds before force kill (default: 5000, 0 kills immediately)
   noColors           Disable colored output (default: false)
   enableTUI          Enable terminal UI mode (default: false)
+  envFile            .env file with variables for all commands
 
 Command Configuration:
   name               Name of the command (auto-generated if not provided)
@@ -46,7 +47,8 @@ Command Configuration:
   restartTries       Number of restart attempts (-1 for unlimited)
   restartAfter       Delay before restarting (e.g., "1s", "500ms")
   startAfter         Delay before initial start
-  env                Environment variables (map)
+  env                Environment variables (map), override envFile
+  envFile            .env file for this command, overrides the global envFile
   silent             Suppress command output (default: false)
   duration           Maximum execution time. A setup or shutdown timeout fails
                      the command without retry. A main timeout is successful.
@@ -90,6 +92,10 @@ func run(args []string, input io.Reader) int {
 	assignNames(cfg.SetupCommands)
 	assignNames(cfg.ShutdownCommands)
 	if err := validateConfig(cfg); err != nil {
+		fmt.Fprintf(os.Stderr, "invalid config: %v\n", err)
+		return 1
+	}
+	if err := applyEnvFiles(&cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "invalid config: %v\n", err)
 		return 1
 	}

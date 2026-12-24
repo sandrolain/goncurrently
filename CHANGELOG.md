@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `envFile` loads variables from a `.env` file, for all commands or for one.
+
 ## v1.3.0
 
 This release fixes lost output, orphaned processes and TUI hangs. Some defaults
