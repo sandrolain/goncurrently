@@ -82,6 +82,14 @@ Example showing how to set environment variables per command and load them from 
 cat examples/env-vars.yaml | goncurrently
 ```
 
+### Watching Files (`watch-files.yaml`)
+
+Runs a command again when a file in `examples/` changes. Run it from the repository root.
+
+```bash
+cat examples/watch-files.yaml | goncurrently
+```
+
 ### 8. Kill Others (`kill-others.yaml`)
 
 Example demonstrating the killOthers behavior.

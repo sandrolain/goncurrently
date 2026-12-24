@@ -20,6 +20,7 @@ type CommandConfig struct {
 	RestartAfter string            `yaml:"restartAfter"`
 	Env          map[string]string `yaml:"env"`
 	EnvFile      string            `yaml:"envFile"`
+	Watch        *WatchConfig      `yaml:"watch"`
 	StartAfter   string            `yaml:"startAfter"`
 	Silent       bool              `yaml:"silent"`
 	Duration     string            `yaml:"duration"`
@@ -69,6 +70,24 @@ func validateConfig(cfg Config) error {
 	}
 	if cfg.KillTimeout < 0 || uint64(cfg.KillTimeout) > math.MaxInt64/uint64(time.Millisecond) {
 		return fmt.Errorf("killTimeout must be a non-negative timeout in milliseconds within range")
+	}
+	for _, commands := range [][]CommandConfig{cfg.SetupCommands, cfg.ShutdownCommands} {
+		for _, c := range commands {
+			if c.Watch != nil {
+				return fmt.Errorf("command %q: watch is only supported in commands", c.Name)
+			}
+		}
+	}
+	for _, c := range cfg.Commands {
+		if c.Watch == nil {
+			continue
+		}
+		if err := validateWatchPatterns(c); err != nil {
+			return err
+		}
+		if _, err := parseDurationField("watch.debounce", c.Watch.Debounce, c.Name); err != nil {
+			return err
+		}
 	}
 	for _, commands := range [][]CommandConfig{cfg.SetupCommands, cfg.Commands, cfg.ShutdownCommands} {
 		for _, c := range commands {

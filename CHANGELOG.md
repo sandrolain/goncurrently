@@ -5,6 +5,7 @@
 ### Added
 
 - `envFile` loads variables from a `.env` file, for all commands or for one.
+- `watch` runs a main command again when files change.
 
 ## v1.3.0
 

@@ -208,29 +208,47 @@ func runManagedCommand(c CommandConfig, col *color.Color, sink outputRouter, sig
 	stdoutWriter := sink.LineWriter(c.Name, col, stdoutPrefix)
 	stderrWriter := sink.LineWriter(c.Name, col, stderrPrefix)
 	alert := color.New(color.FgRed, color.Bold)
-	triesLeft := c.RestartTries
 	if waitStartDelay(c, signals.stop) {
 		baseLog("[%s] start aborted before launch", c.Name)
 		return false
 	}
+	run := func(signals stopSignals) (failed, interrupted bool) {
+		return runWithRestarts(c, identifier, stdoutWriter, stderrWriter, signals, killTimeout)
+	}
+	if c.Watch != nil {
+		failed := runWatched(c, signals, func(signals stopSignals) { run(signals) })
+		if failed {
+			handleNoRestart(c.Name, killOthers, alert, requestStop)
+		}
+		return failed
+	}
+	failed, interrupted := run(signals)
+	if !interrupted {
+		handleNoRestart(c.Name, killOthers, alert, requestStop)
+	}
+	return failed
+}
+
+// runWithRestarts runs a command and its retries until it finishes or is stopped.
+func runWithRestarts(c CommandConfig, identifier string, stdoutWriter, stderrWriter func(string), signals stopSignals, killTimeout time.Duration) (failed, interrupted bool) {
+	triesLeft := c.RestartTries
 	baseLog("[%s] starting", c.Name)
 	attempt := 1
 	for {
 		timedOut, interrupted, err := executeOnce(c, identifier, stdoutWriter, stderrWriter, signals, killTimeout)
 		if interrupted {
 			baseLog("[%s] interrupted", c.Name)
-			return false
+			return false, true
 		}
 		logCommandOutcome(c.Name, err, timedOut)
 		if !shouldRestart(err, timedOut, &triesLeft, c.RestartTries) {
-			handleNoRestart(c.Name, killOthers, alert, requestStop)
-			return err != nil && !timedOut
+			return err != nil && !timedOut, false
 		}
 		attempt++
 		logRestartSchedule(c.Name, attempt, c.RestartTries, triesLeft)
 		if waitRestartDelay(c, signals.stop) {
 			baseLog("[%s] restart aborted due to stop signal", c.Name)
-			return false
+			return false, true
 		}
 		baseLog("[%s] restarting now", c.Name)
 	}

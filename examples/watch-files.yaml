@@ -1,0 +1,11 @@
+# File Watching Example
+# Edit a YAML file in examples/ to run the command again
+
+commands:
+  - name: on-change
+    cmd: bash
+    args: ["-c", 'echo "Checked at $(date +%T)"']
+    watch:
+      paths: ["examples"] # Relative to the current directory
+      include: ["*.yaml"]
+      debounce: 200ms

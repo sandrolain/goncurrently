@@ -44,6 +44,7 @@ See the [`tapes/`](tapes/) directory for VHS tape files used to generate these d
 - 🎨 **Color-coded Output**: Distinguish between different processes with colored output
 - 📊 **TUI Mode**: Optional terminal user interface for better visualization
 - ⏱️ **Timing Control**: Set delays before starting or restarting commands
+- 👀 **File Watching**: Run commands again when files change
 - 🔧 **Setup Commands**: Run initialization commands before starting main processes
 - 🛑 **Graceful Shutdown**: Handle SIGINT/SIGTERM signals with graceful termination
 - ⚙️ **Environment Variables**: Set custom environment variables per command or load them from `.env` files
@@ -172,6 +173,7 @@ enableTUI: false      # Enable terminal UI mode
 | `startAfter` | string | Delay before initial start | `0` |
 | `env` | map[string]string | Environment variables | `{}` |
 | `envFile` | string | `.env` file with variables for this command | - |
+| `watch` | object | Run the command again when files change ([details](#watching-files)) | - |
 | `silent` | bool | Suppress command output | `false` |
 | `duration` | string | Maximum execution time | - |
 
@@ -383,6 +385,47 @@ missing or invalid file stops goncurrently with exit status 1.
 Files use the usual `.env` syntax: `KEY=value` lines, `#` comments, an optional
 `export` prefix and quoted values. `$NAME` and `${NAME}` refer to variables
 defined earlier in the same file; use single quotes to keep a `$` as is.
+
+## Watching Files
+
+A main command with `watch` runs again each time the selected files change:
+
+```yaml
+commands:
+  - name: api
+    cmd: go
+    args: ["run", "."]
+    watch:
+      paths: ["."]
+      include: ["*.go"]
+      ignore: ["dist"]
+
+  - name: migrate
+    cmd: ./scripts/migrate.sh
+    watch:
+      paths: ["migrations"]
+```
+
+| Field | Type | Description | Default |
+|-------|------|-------------|---------|
+| `paths` | []string | **Required**. Files and directories to watch, including subdirectories | - |
+| `include` | []string | Patterns of the files that count as changes | all files |
+| `ignore` | []string | Patterns of files and directories to skip, besides `.git` and `node_modules` | `[]` |
+| `debounce` | string | Quiet time to wait after the last change | `300ms` |
+
+The command also runs at startup. If it is still running when files change, it is
+stopped like on shutdown, respecting `killTimeout`, and started again. If it has
+finished, successfully or after its last restart attempt, goncurrently waits for
+the next change. For this reason a watched command never triggers `killOthers`,
+and its failures do not affect the exit status.
+
+Patterns use `*`, `?` and `[...]`. A pattern without a slash, such as `*.go`,
+matches names at any depth. One with a slash, such as `cmd/*.go`, matches the path
+relative to the watched directory. `**` is not supported.
+
+If the command writes to a watched directory, use `include` or `ignore` to leave
+its output out, or it will keep restarting. Changes on network drives and some
+container mounts may not be detected.
 
 ## Exit Behavior
 

@@ -50,6 +50,8 @@ Command Configuration:
   env                Environment variables (map), override envFile
   envFile            .env file for this command, overrides the global envFile
   silent             Suppress command output (default: false)
+  watch              Run the command again when files change (main commands only):
+                     paths, include, ignore, debounce (default: 300ms)
   duration           Maximum execution time. A setup or shutdown timeout fails
                      the command without retry. A main timeout is successful.
 
