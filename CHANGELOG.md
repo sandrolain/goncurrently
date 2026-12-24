@@ -6,6 +6,8 @@
 
 - `envFile` loads variables from a `.env` file, for all commands or for one.
 - `watch` runs a main command again when files change.
+- `goncurrently.schema.json` describes the configuration, for completion and
+  validation in editors.
 
 ## v1.3.0
 

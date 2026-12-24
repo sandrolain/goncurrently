@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../goncurrently.schema.json
 # Restart Example
 # Demonstrates automatic restart behavior with retry logic
 

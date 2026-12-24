@@ -1,0 +1,213 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/sandrolain/goncurrently/main/goncurrently.schema.json",
+  "title": "goncurrently configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "commands"
+  ],
+  "properties": {
+    "commands": {
+      "type": "array",
+      "description": "Commands to run concurrently.",
+      "items": {
+        "$ref": "#/definitions/command"
+      },
+      "minItems": 1
+    },
+    "setupCommands": {
+      "type": "array",
+      "description": "Commands to run one after another before the main commands. A failure stops goncurrently.",
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/definitions/command"
+          },
+          {
+            "properties": {
+              "watch": false
+            }
+          }
+        ]
+      }
+    },
+    "shutdownCommands": {
+      "type": "array",
+      "description": "Commands to run one after another once all main commands have stopped.",
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/definitions/command"
+          },
+          {
+            "properties": {
+              "watch": false
+            }
+          }
+        ]
+      }
+    },
+    "killOthers": {
+      "type": "boolean",
+      "default": false,
+      "description": "Stop all commands when one of them exits."
+    },
+    "killTimeout": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 5000,
+      "description": "Milliseconds to wait before force killing a command. 0 kills immediately."
+    },
+    "noColors": {
+      "type": "boolean",
+      "default": false,
+      "description": "Disable colored output."
+    },
+    "enableTUI": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show each command in its own terminal panel."
+    },
+    "envFile": {
+      "type": "string",
+      "description": "Path of a .env file with variables for all commands."
+    }
+  },
+  "definitions": {
+    "duration": {
+      "type": "string",
+      "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+))?$",
+      "examples": [
+        "500ms",
+        "2s",
+        "1h30m"
+      ]
+    },
+    "scalar": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ]
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cmd"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name shown in the output. Defaults to the base name of cmd."
+        },
+        "cmd": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Executable to run. It is not passed to a shell."
+        },
+        "args": {
+          "type": "array",
+          "description": "Arguments passed to the executable.",
+          "items": {
+            "$ref": "#/definitions/scalar"
+          }
+        },
+        "restartTries": {
+          "type": "integer",
+          "minimum": -1,
+          "default": 0,
+          "description": "Number of restarts after a failure. -1 means unlimited."
+        },
+        "restartAfter": {
+          "description": "Delay before each restart.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/duration"
+            }
+          ]
+        },
+        "env": {
+          "type": "object",
+          "description": "Environment variables. They override envFile and inherited variables.",
+          "additionalProperties": {
+            "$ref": "#/definitions/scalar"
+          }
+        },
+        "envFile": {
+          "type": "string",
+          "description": "Path of a .env file with variables for this command. It overrides the global envFile."
+        },
+        "startAfter": {
+          "description": "Delay before the first start.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/duration"
+            }
+          ]
+        },
+        "silent": {
+          "type": "boolean",
+          "default": false,
+          "description": "Discard the output of the command."
+        },
+        "duration": {
+          "description": "Maximum execution time. The command is killed when it is exceeded.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/duration"
+            }
+          ]
+        },
+        "watch": {
+          "$ref": "#/definitions/watch"
+        }
+      }
+    },
+    "watch": {
+      "type": "object",
+      "description": "Run the command again when files change. Only for main commands.",
+      "additionalProperties": false,
+      "required": [
+        "paths"
+      ],
+      "properties": {
+        "paths": {
+          "type": "array",
+          "description": "Files and directories to watch. Directories include their subdirectories.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "include": {
+          "type": "array",
+          "description": "Patterns of the files that count as changes, for example *.go. All files by default.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "ignore": {
+          "type": "array",
+          "description": "Patterns of files and directories to skip. .git and node_modules are always skipped.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "debounce": {
+          "description": "Quiet time to wait after the last change.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/duration"
+            }
+          ],
+          "default": "300ms"
+        }
+      }
+    }
+  }
+}

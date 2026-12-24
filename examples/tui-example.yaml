@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../goncurrently.schema.json
 # TUI Example
 # Demonstrates the Terminal User Interface mode
 

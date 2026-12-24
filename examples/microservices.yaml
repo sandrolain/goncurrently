@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../goncurrently.schema.json
 # Microservices Example
 # Multiple services with setup commands and restart logic
 

@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../goncurrently.schema.json
 # Basic Example
 # Runs simple commands that show colored output
 

@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../goncurrently.schema.json
 # File Watching Example
 # Edit a YAML file in examples/ to run the command again
 

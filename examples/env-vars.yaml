@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../goncurrently.schema.json
 # Environment Variables Example
 # Shows how to set custom environment variables per command
 

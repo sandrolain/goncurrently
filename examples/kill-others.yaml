@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../goncurrently.schema.json
 # Kill Others Example
 # Demonstrates killOthers behavior - all processes stop when one exits
 

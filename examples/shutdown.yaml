@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../goncurrently.schema.json
 # Shutdown Commands Example
 # Demonstrates shutdown commands that run after all main commands complete
 # Useful for cleanup tasks, stopping background services, or resource deallocation

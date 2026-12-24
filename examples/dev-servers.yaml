@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../goncurrently.schema.json
 # Development Servers Example
 # Simulates frontend and backend development servers
 

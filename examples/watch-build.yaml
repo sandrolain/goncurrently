@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../goncurrently.schema.json
 # Watch and Build Example
 # Simulates file watching and building processes
 

@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../goncurrently.schema.json
 # Timeouts and Delays Example
 # Demonstrates duration limits and startup delays
 

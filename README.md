@@ -159,6 +159,18 @@ noColors: false       # Enable colored output
 enableTUI: false      # Enable terminal UI mode
 ```
 
+### Editor Support
+
+[`goncurrently.schema.json`](goncurrently.schema.json) is a JSON Schema of the
+configuration. Editors that use `yaml-language-server`, such as VS Code with the
+YAML extension, offer completion and validation when the file starts with:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/sandrolain/goncurrently/main/goncurrently.schema.json
+```
+
+The configuration can also be written in JSON: `goncurrently < config.json`.
+
 ### Configuration Fields
 
 #### Command Configuration
